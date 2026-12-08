@@ -1,19 +1,53 @@
-name: Release
+name: CI and Release
 
 on:
+  pull_request:
   push:
     branches:
-      - main
+      - '**'
 
 permissions:
-  contents: write
-  issues: write
-  pull-requests: write
+  contents: read
 
 jobs:
+  build-test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run tests
+        run: go test ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Verify modules
+        run: go mod verify
+
+      - name: Build CLI
+        run: go build ./cmd/hednsextractor
+
+      - name: Build API
+        run: go build ./cmd/api
+
   release:
     name: Semantic Release
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build-test
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,9 +67,3 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           npx semantic-release
-
-# Observações:
-# - semantic-release começará a partir da tag v1.0.7 já existente na main.
-# - Releases automáticos apenas em main.
-# - Plugins changelog/git/github já incluídos para integração completa.
-# - Certifique-se de que o GITHUB_TOKEN tem permissões de write:packages, write:repo_hook, etc.

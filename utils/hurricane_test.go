@@ -3,10 +3,15 @@ package utils
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/projectdiscovery/retryablehttp-go"
 )
 
 const netPage = `<html><body>
@@ -44,6 +49,32 @@ func TestParseHTMLKeepsPTROnlyRows(t *testing.T) {
 	}
 	if got := records[2].PTRs; !reflect.DeepEqual(got, []string{"mail.example.com.br"}) {
 		t.Errorf("PTR not normalized: %v", got)
+	}
+}
+
+func TestRequestUsesClientOverrideAndChecksStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		statusCode int
+		body       string
+		wantBody   string
+		wantErr    bool
+	}{{"success", http.StatusOK, "page", "page", false}, {"not found", http.StatusNotFound, "missing", "", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.statusCode)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			client := retryablehttp.NewClient(retryablehttp.DefaultOptionsSpraying)
+			client.HTTPClient = server.Client()
+			h := &Hurricane{clientOverride: client}
+			body, err := h.Request(server.URL)
+			if (err != nil) != tc.wantErr || body != tc.wantBody {
+				t.Fatalf("Request() = %q, %v; want %q, error=%v", body, err, tc.wantBody, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -287,6 +318,31 @@ func TestStateTellsWhatIsNew(t *testing.T) {
 		if f.Host == "old.example.com" && (f.New || f.FirstSeen != "2026-12-01T10:00:00Z") {
 			t.Errorf("old finding not kept: %+v", f)
 		}
+	}
+}
+
+func TestStateLoadErrorsAndOnlyNew(t *testing.T) {
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	badPath := t.TempDir() + "/invalid.json"
+	if err := os.WriteFile(badPath, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadState(badPath, now); err == nil {
+		t.Fatal("LoadState accepted malformed JSON")
+	}
+
+	state, err := LoadState(t.TempDir()+"/nested/state.json", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.Observe([]Record{{IP: "192.0.2.1", Domains: []string{"new.example"}}})
+	if err := state.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	findings := []Finding{{Host: "new.example", IP: "192.0.2.1", New: true}, {Host: "old.example", IP: "192.0.2.2"}}
+	if got := OnlyNew(findings); len(got) != 1 || got[0].Host != "new.example" {
+		t.Errorf("OnlyNew = %#v", got)
 	}
 }
 

@@ -177,6 +177,8 @@ func cleanTargets(targets []string, allowNetworks bool, limit int) ([]string, er
 		target = strings.ToLower(strings.TrimSpace(target))
 		switch {
 		case allowNetworks && (utils.IsIpAddr(target) || utils.IsIpNet(target)):
+		case utils.IsIpAddr(target) || utils.IsIpNet(target):
+			return nil, fmt.Errorf("IP addresses and networks are not allowed: %q", target)
 		case len(target) <= 253 && reHostname.MatchString(target):
 		default:
 			return nil, fmt.Errorf("Invalid target: %q", target)
@@ -276,14 +278,21 @@ func extractHandler(w http.ResponseWriter, r *http.Request) {
 
 		if useVt {
 			virustotal := utils.Virustotal{}
-			result.VtScore = virustotal.GetVtReport(result.Domain)
+			result.VtScore, err = virustotal.GetVtReport(result.Domain)
+			if err != nil {
+				log.Printf("VirusTotal lookup failed: %s", err)
+				sendErrorResponse(w, "VirusTotal lookup failed", http.StatusBadGateway)
+				return
+			}
 			if result.VtScore < request.VtScore {
 				continue
 			}
 		}
 
-		utils.GlobalDomainHistory.AddDomain(result.Domain, result.IPAddr, result.PTR, result.VtScore)
 		results[domain] = result
+	}
+	for _, result := range results {
+		utils.GlobalDomainHistory.AddDomain(result.Domain, result.IPAddr, result.PTR, result.VtScore)
 	}
 
 	// Probing every hostname found with httpx is active scanning, so it only

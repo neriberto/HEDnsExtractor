@@ -139,7 +139,13 @@ func main() {
 
 	if utils.OptionCmd.Vtscore {
 		gologger.Info().Msgf("Filtering with Virustotal with a mininum score %d", minScore)
-		findings = filterByVirustotal(findings, minScore)
+		var err error
+		findings, err = filterByVirustotal(findings, minScore)
+		if err != nil {
+			gologger.Error().Msgf("VirusTotal filtering failed: %s", err)
+			finish()
+			os.Exit(2)
+		}
 	}
 
 	// the report and the list work on the real names and are defanged as
@@ -217,8 +223,12 @@ func loadTemplates() []*utils.Template {
 
 // filterByVirustotal scores every hostname once and drops the ones below the
 // minimum. Auto-generated PTR names are not worth a lookup and are dropped.
-func filterByVirustotal(findings []utils.Finding, minScore uint64) []utils.Finding {
+func filterByVirustotal(findings []utils.Finding, minScore uint64) ([]utils.Finding, error) {
 	virustotal := utils.Virustotal{}
+	return filterFindingsByVirustotal(findings, minScore, virustotal.GetVtReport)
+}
+
+func filterFindingsByVirustotal(findings []utils.Finding, minScore uint64, getScore func(string) (uint64, error)) ([]utils.Finding, error) {
 	scores := map[string]uint64{}
 
 	var kept []utils.Finding
@@ -228,7 +238,11 @@ func filterByVirustotal(findings []utils.Finding, minScore uint64) []utils.Findi
 		}
 		score, ok := scores[f.Host]
 		if !ok {
-			score = virustotal.GetVtReport(f.Host)
+			var err error
+			score, err = getScore(f.Host)
+			if err != nil {
+				return nil, err
+			}
 			scores[f.Host] = score
 		}
 		if score < minScore {
@@ -237,5 +251,5 @@ func filterByVirustotal(findings []utils.Finding, minScore uint64) []utils.Findi
 		f.VtScore = &score
 		kept = append(kept, f)
 	}
-	return kept
+	return kept, nil
 }

@@ -29,6 +29,7 @@ func (c *CustomTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 type Hurricane struct {
+	clientOverride *retryablehttp.Client
 }
 
 const urlBase = "https://bgp.he.net/"
@@ -87,6 +88,10 @@ func (h *Hurricane) RunCrawler() error {
 }
 
 func (h *Hurricane) client() *retryablehttp.Client {
+	if h.clientOverride != nil {
+		h.clientOverride.HTTPClient.Timeout = time.Duration(OptionCmd.Timeout) * time.Second
+		return h.clientOverride
+	}
 	clientOnce.Do(func() {
 		httpClient = retryablehttp.NewClient(retryablehttp.DefaultOptionsSpraying)
 		httpClient.HTTPClient.Transport = &CustomTransport{
